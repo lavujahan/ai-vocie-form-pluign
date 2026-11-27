@@ -36,6 +36,14 @@ describe('scan folder', () => {
     expect(listScans(files, settled(files), { now: NOW, older: true }).scans.map((s) => s.name)).toEqual(['c.jpg', 'a.jpg', 'b.jpg']);
   });
 
+  it('counts the older scans it hides, so an empty window says they are there', () => {
+    // Files copied into the folder keep their original date.
+    const files = [file('copied.jpg', { modified: NOW - 5 * 86_400_000 }), file('copied.pdf', { modified: NOW - 86_400_000 }), file('old.tif', { modified: NOW - 86_400_000 })];
+    expect(listScans(files, settled(files), { now: NOW })).toMatchObject({ scans: [], hidden: 2, tiff: 0 });
+    expect(listScans(files, settled(files), { now: NOW, older: true })).toMatchObject({ hidden: 0, tiff: 1 });
+    expect(listScans(files, settled(files), { now: NOW, older: true }).scans.map((s) => s.name)).toEqual(['copied.pdf', 'copied.jpg']);
+  });
+
   it('keeps to the newest 30', () => {
     const files = Array.from({ length: 40 }, (_, i) => file(`s${i}.jpg`, { modified: NOW - i * 1000 }));
     const { scans } = listScans(files, settled(files), { now: NOW });

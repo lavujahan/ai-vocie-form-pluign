@@ -1,3 +1,4 @@
+import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5,7 +6,9 @@ import { chromium, expect, test, type BrowserContext, type Page, type Worker } f
 
 // Fetch from scan in the built extension. Chrome's folder dialog can't be driven, so the picker hands
 // out a real folder from the browser's private file system (same handle type, real permissions).
-// There is no server here: a session is put in the worker's stored state, as a real one would be.
+// There is no server here: a session is put in the worker's stored state, as a real one would be. A
+// stand-in on the e2e build's API address (.env.e2e) counts saved scans against the plan, and answers
+// everything else as a server that is down, which the extension rides out.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const EXT = path.resolve(ROOT, '../dist');
@@ -13,6 +16,9 @@ const BASE = 'http://localhost:5174';
 
 let context: BrowserContext;
 let sw: Worker;
+let api: Server;
+/** Scans counted as plan documents, as `session_code:field_key`. */
+const counted: string[] = [];
 
 const rules = (r: object) => ({ min_kb: null, max_kb: null, max_pages: null, width_px: null, height_px: null, shape: null, note: null, ...r });
 const field = (field_key: string, label: string, position: number, over: object) => ({
@@ -104,6 +110,19 @@ const writePdf = async (page: Page, name: string) => {
 };
 
 test.beforeAll(async () => {
+  api = createServer((req, res) => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    const doc = req.url?.match(/^\/api\/sessions\/([^/]+)\/documents$/);
+    if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
+    if (req.method !== 'POST' || !doc) return res.writeHead(503, { ...cors, 'content-type': 'application/json' }).end('{"error":"down"}');
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      counted.push(`${doc[1]}:${JSON.parse(body).field_key}`);
+      res.writeHead(200, { ...cors, 'content-type': 'application/json' }).end('{"ok":true}');
+    });
+  });
+  await new Promise<void>((r) => api.listen(5199, '127.0.0.1', r));
   context = await chromium.launchPersistentContext('', {
     channel: 'chromium',
     headless: true,
@@ -116,7 +135,10 @@ test.beforeAll(async () => {
   });
 });
 
-test.afterAll(async () => context?.close());
+test.afterAll(async () => {
+  await context?.close();
+  api?.close();
+});
 
 test('fetch from scan: connect, thumbnails, rules, review, save, Fill form, and cleared with the form', async () => {
   test.setTimeout(60_000);
@@ -184,6 +206,9 @@ test('fetch from scan: connect, thumbnails, rules, review, save, Fill form, and 
 
   type Response = { ok: boolean; error?: string; state: { scans: { field_key: string; status: string; pages: number }[]; uploadClicks: string[] } };
   const ask = (req: object) => win.evaluate((req) => chrome.runtime.sendMessage(req), { ...req, tab_id: tabId }) as Promise<Response>;
+
+  // Each field's scan counts once as a plan document.
+  expect(counted).toEqual(['CODE1:photo', 'CODE1:cert']);
 
   // Nothing reaches the page until Fill form.
   expect(await form.locator('#photo').evaluate((el) => (el as HTMLInputElement).files?.length)).toBe(0);

@@ -50,6 +50,11 @@ export type Listing = {
   settling: number;
   /** Chrome can't open these. */
   tiff: number;
+  /**
+   * Scans older than the last hour, not shown. A file copied into the folder keeps its original date,
+   * so it counts as older: the window says so, rather than looking empty.
+   */
+  hidden: number;
 };
 
 /**
@@ -58,8 +63,10 @@ export type Listing = {
  * the folder also holds other customers' papers.
  */
 export function listScans(files: FolderFile[], sizes: Map<string, number>, { now, older = false }: { now: number; older?: boolean }): Listing {
-  const out: Listing = { scans: [], settling: 0, tiff: 0 };
-  const recent = files.filter((f) => older || now - f.modified < HOUR_MS).sort((a, b) => b.modified - a.modified);
+  const out: Listing = { scans: [], settling: 0, tiff: 0, hidden: 0 };
+  const isRecent = (f: FolderFile) => older || now - f.modified < HOUR_MS;
+  out.hidden = files.filter((f) => !isRecent(f) && (kindOf(f.name) === 'image' || kindOf(f.name) === 'pdf')).length;
+  const recent = files.filter(isRecent).sort((a, b) => b.modified - a.modified);
   for (const f of recent) {
     const kind = kindOf(f.name);
     if (!kind) continue;
@@ -77,7 +84,8 @@ export async function readFolder(dir: DirHandle, depth = DEPTH, prefix = ''): Pr
   for await (const [name, entry] of dir.entries()) {
     const path = prefix + name;
     if (entry.kind === 'directory') {
-      if (depth > 1) out.push(...(await readFolder(entry as DirHandle, depth - 1, `${path}/`)));
+      // A subfolder that can't be read (a system folder) is skipped, not the whole folder.
+      if (depth > 1) out.push(...(await readFolder(entry as DirHandle, depth - 1, `${path}/`).catch(() => [])));
       continue;
     }
     if (!kindOf(name)) continue;

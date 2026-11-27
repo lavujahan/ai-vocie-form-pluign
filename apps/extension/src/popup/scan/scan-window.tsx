@@ -54,12 +54,22 @@ function useFolder() {
 function useListing(dir: DirHandle | null, older: boolean, lost: () => void) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [reading, setReading] = useState(false);
+  /** The folder couldn't be read though access is allowed (moved, renamed or deleted). */
+  const [failed, setFailed] = useState<string | null>(null);
   const sizes = useRef(new Map<string, number>());
 
   const look = useCallback(async () => {
     if (!dir) return;
     if ((await dir.queryPermission({ mode: 'read' })) !== 'granted') return lost();
-    const files = await readFolder(dir);
+    let files: Awaited<ReturnType<typeof readFolder>>;
+    try {
+      files = await readFolder(dir);
+    } catch (e) {
+      console.warn('could not read the scan folder', e);
+      setFailed(`Can't read the folder ${dir.name}. If it was moved or renamed, choose it again with Change folder.`);
+      return;
+    }
+    setFailed(null);
     setListing(listScans(files, sizes.current, { now: Date.now(), older }));
     sizes.current = new Map(files.map((f) => [f.path, f.size]));
   }, [dir, older, lost]);
@@ -85,7 +95,7 @@ function useListing(dir: DirHandle | null, older: boolean, lost: () => void) {
     return () => clearInterval(t);
   }, [refresh, look, lost]);
 
-  return { listing, reading, refresh };
+  return { listing, reading, refresh, failed };
 }
 
 /** Thumbnails, made one at a time: scans are large, and there may be thirty. */
@@ -159,7 +169,7 @@ function ScanScreen({ code, formName, fields, saved, request }: { code: string; 
 
   const dir = folder.status === 'connected' ? folder.dir : null;
   const lost = useCallback(() => setFolder((f) => (f.status === 'connected' ? { status: 'reconnect', dir: f.dir } : f)), [setFolder]);
-  const { listing, reading, refresh } = useListing(dir, older, lost);
+  const { listing, reading, refresh, failed } = useListing(dir, older, lost);
   const scans = listing?.scans ?? [];
   const thumbs = useThumbs(scans);
   useEffect(() => {
@@ -218,7 +228,10 @@ function ScanScreen({ code, formName, fields, saved, request }: { code: string; 
                   {older ? 'All recent' : 'Last hour'}
                 </span>
               </h2>
-              {listing && !scans.length && !listing.settling && <EmptyCard />}
+              {failed && <Banner tone="danger">{failed}</Banner>}
+              {listing && !scans.length && !listing.settling && (
+                <EmptyCard hidden={older ? 0 : listing.hidden} onShowOlder={() => setOlder(true)} />
+              )}
               {scans.length > 0 && (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2">
                   {scans.map((s) => (
@@ -326,12 +339,23 @@ function FolderBar({
   );
 }
 
-function EmptyCard() {
+/** Nothing new. Older files are hidden, not missing: they can be shown with one click. */
+function EmptyCard({ hidden, onShowOlder }: { hidden: number; onShowOlder: () => void }) {
   return (
     <div className="grid justify-items-center gap-1 rounded-lg border border-dashed border-line bg-card p-5 text-center">
       <Printer size={26} className="text-muted" />
       <b className="font-semibold">Scan the document</b>
       <span className="text-[13.5px] text-muted">It appears here in a few seconds.</span>
+      {hidden > 0 && (
+        <>
+          <span className="mt-2 text-[13.5px] text-muted">
+            {hidden === 1 ? '1 older file is' : `${hidden} older files are`} in this folder, from before the last hour.
+          </span>
+          <Button className="mt-1 min-h-8 px-3 text-[13px]" onClick={onShowOlder}>
+            Show older scans
+          </Button>
+        </>
+      )}
     </div>
   );
 }
