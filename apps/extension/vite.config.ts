@@ -43,7 +43,13 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss(), crx({ manifest })],
-    build: { outDir: 'dist', emptyOutDir: true },
+    resolve: {
+      // The shared PDF code imports pdf.js's legacy build (old phone browsers). Chrome needs none of its
+      // core-js polyfills, whose tricks the Chrome Web Store reads as obfuscated code: use the modern build.
+      alias: [{ find: /^pdfjs-dist\/legacy\/build\/(.*)$/, replacement: 'pdfjs-dist/build/$1' }],
+    },
+    // Not minified: the Chrome Web Store requires readable code in the package (Code readability requirements).
+    build: { outDir: 'dist', emptyOutDir: true, minify: false },
     server: { port: 5173, strictPort: true, hmr: { port: 5173 } },
   };
 });
